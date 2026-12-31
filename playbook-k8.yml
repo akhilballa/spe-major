@@ -1,18 +1,26 @@
 ---
-- name: Deploying with Kubernetes
+# Run with the login signing key in the environment:
+#   JWT_SECRET_KEY=... ansible-playbook -i inventory-k8 playbook-k8.yml
+- name: Deploy the chat app to Kubernetes
   hosts: all
+  vars:
+    jwt_secret_key: "{{ lookup('env', 'JWT_SECRET_KEY') }}"
+  environment:
+    K8S_AUTH_KUBECONFIG: "{{ lookup('env', 'KUBECONFIG') | default('/var/lib/jenkins/.kube/config', true) }}"
   tasks:
+    - name: Check that the login signing key was given
+      assert:
+        that: jwt_secret_key | length > 0
+        fail_msg: Set JWT_SECRET_KEY in the environment first
 
-    - name: install pre-requisites
+    - name: Install prerequisites
       pip:
         name:
-          - openshift
           - pyyaml
           - kubernetes
 
-    - name: Create Namespace
+    - name: Create the namespace
       kubernetes.core.k8s:
-        kubeconfig: /var/lib/jenkins/.kube/config
         state: present
         definition:
           apiVersion: v1
@@ -20,39 +28,29 @@
           metadata:
             name: mern-app
 
-    - name: Apply Secrets
+    - name: Create the backend secret
+      no_log: true
       kubernetes.core.k8s:
         state: present
-        definition: "{{ lookup('file', './k8/mern-backend-secret.yaml') | from_yaml }}"
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: mern-backend-secret
+            namespace: mern-app
+          type: Opaque
+          stringData:
+            JWT_SECRET_KEY: "{{ jwt_secret_key }}"
 
-    - name: Create Frontend Deployment
+    - name: Apply the manifests
       kubernetes.core.k8s:
         state: present
-        definition: "{{ lookup('file', './k8/frontend-deployment.yaml') | from_yaml }}"
-
-    - name: Create Frontend Service
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('file', './k8/frontend-service.yaml') | from_yaml }}"
-
-
-    - name: Create Backend Deployment
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('file', './k8/backend-deployment.yaml') | from_yaml }}"
-
-    - name: Create Backend Service
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('file', './k8/backend-service.yaml') | from_yaml }}"
-
-
-    - name: Create Config Map
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('file', './k8/frontend-configmap.yaml') | from_yaml }}"
-
-    - name: Create Ingress
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('file', './k8/mern-ingress.yaml') | from_yaml }}"
+        src: "{{ playbook_dir }}/k8/{{ item }}"
+      loop:
+        - mongo-deployment.yaml
+        - redis.yaml
+        - backend-deployment.yaml
+        - backend-service.yaml
+        - frontend-deployment.yaml
+        - frontend-service.yaml
+        - mern-ingress.yaml

@@ -4,9 +4,6 @@ kind: Ingress
 metadata:
   name: mern-ingress
   namespace: mern-app
-  annotations:
-
-
 spec:
   ingressClassName: nginx
   rules:
@@ -21,7 +18,16 @@ spec:
                 port:
                   number: 80
 
-          - path: /api/v1
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-service
+                port:
+                  number: 8080
+
+          # WebSocket connections
+          - path: /socket.io
             pathType: Prefix
             backend:
               service:

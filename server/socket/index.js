@@ -1,166 +1,158 @@
 const express = require('express')
-const { Server } = require('socket.io')
 const http = require('http')
+const mongoose = require('mongoose')
+const { Server } = require('socket.io')
+const { createAdapter } = require('@socket.io/redis-adapter')
+const { createClient } = require('redis')
 const getUserDetailsFromToken = require('../helpers/getUserDetailsFromToken')
+const getConversation = require('../helpers/getConversation')
+const { isOptionalUrl } = require('../helpers/validate')
 const UserModel = require('../models/UserModel')
 const { ConversationModel, MessageModel } = require('../models/ConversationModel')
-const getConversation = require('../helpers/getConversation')
+
+const MAX_TEXT_LENGTH = 5000
 
 const app = express()
-
-/***socket connection */
 const server = http.createServer(app)
+
+// WebSocket only. Without the HTTP long-polling fallback a client keeps one connection
+// to one server, so several backend replicas work without sticky sessions.
 const io = new Server(server, {
-    cors: {
-        origin: process.env.FRONTEND_URL || '*',
-        allowedHeaders: ['Content-Type', 'Authorization'],
-        credentials: true
+    transports: ['websocket'],
+    cors: { origin: process.env.FRONTEND_URL || '*' }
+})
+
+// With several backend replicas, Redis carries events between them.
+async function connectRedis() {
+    if (!process.env.REDIS_URL) return
+
+    const pubClient = createClient({ url: process.env.REDIS_URL })
+    const subClient = pubClient.duplicate()
+    for (const client of [pubClient, subClient]) {
+        client.on('error', (error) => console.error('Redis error', error.message))
+    }
+
+    await Promise.all([pubClient.connect(), subClient.connect()])
+    io.adapter(createAdapter(pubClient, subClient))
+}
+
+const findConversation = (userA, userB) =>
+    ConversationModel.findOne({
+        $or: [
+            { sender: userA, receiver: userB },
+            { sender: userB, receiver: userA }
+        ]
+    })
+
+async function sendOnlineUsers() {
+    const sockets = await io.fetchSockets()
+    io.emit('onlineUser', [...new Set(sockets.map((socket) => socket.data.userId))])
+}
+
+async function sendConversations(...userIds) {
+    for (const userId of new Set(userIds)) {
+        io.to(userId).emit('conversation', await getConversation(userId))
+    }
+}
+
+// Reject the connection unless it carries a valid login token.
+io.use(async (socket, next) => {
+    try {
+        const user = await getUserDetailsFromToken(socket.handshake.auth.token)
+        if (!user) return next(new Error('unauthorized'))
+
+        socket.data.userId = user._id.toString()
+        next()
+    } catch (error) {
+        console.error('Socket login failed', error)
+        next(new Error('server error'))
     }
 })
 
-/***
- * socket running at http://localhost:8081/
- */
+io.on('connection', (socket) => {
+    // The sender is always the logged-in user, never something the browser sends.
+    const { userId } = socket.data
 
-//online user
-const onlineUser = new Set()
+    // One failing event must not take the server down.
+    const on = (event, handler) => {
+        socket.on(event, async (payload, reply) => {
+            const respond = typeof reply === 'function' ? reply : () => {}
+            try {
+                respond({ success: true, ...(await handler(payload)) })
+            } catch (error) {
+                console.error(`Socket event "${event}" failed`, error)
+                respond({ error: true, message: 'Something went wrong' })
+            }
+        })
+    }
 
-io.on('connection', async (socket) => {
-    // console.log("connect User ", socket.id)
+    // Open a chat: who it is with, and the messages so far.
+    on('message-page', async (partnerId) => {
+        if (!mongoose.isValidObjectId(partnerId)) return
 
-    const token = socket.handshake.auth.token
+        const partner = await UserModel.findById(partnerId).select('name email profile_pic')
+        if (!partner) return
 
-    //current user details 
-    const user = await getUserDetailsFromToken(token)
+        const conversation = await findConversation(userId, partnerId).populate('messages')
 
-
-    //create a room
-    socket.join(user?._id.toString())
-    onlineUser.add(user?._id?.toString())
-
-    io.emit('onlineUser', Array.from(onlineUser))
-
-    socket.on('message-page', async (userId) => {
-        // console.log('userId',userId)
-        const userDetails = await UserModel.findById(userId).select("-password")
-        // console.log(userDetails)
-        const payload = {
-            _id: userDetails?._id,
-            name: userDetails?.name,
-            email: userDetails?.email,
-            profile_pic: userDetails?.profile_pic,
-            online: onlineUser.has(userId)
-        }
-        socket.emit('message-user', payload)
-
-
-        //get previous message
-        const getConversationMessage = await ConversationModel.findOne({
-            "$or": [
-                { sender: user?._id, receiver: userId },
-                { sender: userId, receiver: user?._id }
-            ]
-        }).populate('messages').sort({ updatedAt: -1 })
-
-        socket.emit('message', getConversationMessage?.messages || [])
+        socket.emit('message-user', partner)
+        socket.emit('message', { userId: partnerId, messages: conversation?.messages || [] })
     })
 
+    on('new message', async (data) => {
+        const { receiver, text = '', imageUrl = '', videoUrl = '' } = data || {}
 
-    //new message
-    socket.on('new message', async (data) => {
+        const isValid = mongoose.isValidObjectId(receiver) &&
+            typeof text === 'string' && text.length <= MAX_TEXT_LENGTH &&
+            isOptionalUrl(imageUrl) && isOptionalUrl(videoUrl) &&
+            (text.trim() || imageUrl || videoUrl)
 
-        //check conversation is available both user
-
-        let conversation = await ConversationModel.findOne({
-            "$or": [
-                { sender: data?.sender, receiver: data?.receiver },
-                { sender: data?.receiver, receiver: data?.sender }
-            ]
-        })
-
-        //if conversation is not available
-        if (!conversation) {
-            const createConversation = await ConversationModel({
-                sender: data?.sender,
-                receiver: data?.receiver
-            })
-            conversation = await createConversation.save()
+        if (!isValid || !(await UserModel.exists({ _id: receiver }))) {
+            return { success: false, error: true, message: 'Message could not be sent' }
         }
 
-        const message = new MessageModel({
-            text: data.text,
-            imageUrl: data.imageUrl,
-            videoUrl: data.videoUrl,
-            msgByUserId: data?.msgByUserId,
-        })
-        const saveMessage = await message.save()
+        const message = await MessageModel.create({ text, imageUrl, videoUrl, msgByUserId: userId })
 
-        const updateConversation = await ConversationModel.updateOne({ _id: conversation?._id }, {
-            "$push": { messages: saveMessage?._id }
-        })
+        const conversation = await findConversation(userId, receiver) ||
+            await ConversationModel.create({ sender: userId, receiver })
+        await ConversationModel.updateOne({ _id: conversation._id }, { $push: { messages: message._id } })
 
-        const getConversationMessage = await ConversationModel.findOne({
-            "$or": [
-                { sender: data?.sender, receiver: data?.receiver },
-                { sender: data?.receiver, receiver: data?.sender }
-            ]
-        }).populate('messages').sort({ updatedAt: -1 })
+        // Each side is told which chat the message belongs to, so it can't show up in another one.
+        io.to(userId).emit('new message', { userId: receiver, message })
+        if (receiver !== userId) {
+            io.to(receiver).emit('new message', { userId, message })
+        }
 
-
-        io.to(data?.sender).emit('message', getConversationMessage?.messages || [])
-        io.to(data?.receiver).emit('message', getConversationMessage?.messages || [])
-
-        //send conversation
-        const conversationSender = await getConversation(data?.sender)
-        const conversationReceiver = await getConversation(data?.receiver)
-
-        io.to(data?.sender).emit('conversation', conversationSender)
-        io.to(data?.receiver).emit('conversation', conversationReceiver)
+        await sendConversations(userId, receiver)
     })
 
-
-    //sidebar
-    socket.on('sidebar', async (currentUserId) => {
-        // console.log("current user",currentUserId)
-
-        const conversation = await getConversation(currentUserId)
-
-        socket.emit('conversation', conversation)
-
+    on('sidebar', async () => {
+        socket.emit('conversation', await getConversation(userId))
     })
 
-    socket.on('seen', async (msgByUserId) => {
+    on('seen', async (partnerId) => {
+        if (!mongoose.isValidObjectId(partnerId)) return
 
-        let conversation = await ConversationModel.findOne({
-            "$or": [
-                { sender: user?._id, receiver: msgByUserId },
-                { sender: msgByUserId, receiver: user?._id }
-            ]
-        })
+        const conversation = await findConversation(userId, partnerId)
+        if (!conversation) return
 
-        const conversationMessageId = conversation?.messages || []
-
-        const updateMessages = await MessageModel.updateMany(
-            { _id: { "$in": conversationMessageId }, msgByUserId: msgByUserId },
-            { "$set": { seen: true } }
+        const { modifiedCount } = await MessageModel.updateMany(
+            { _id: { $in: conversation.messages }, msgByUserId: partnerId, seen: false },
+            { $set: { seen: true } }
         )
 
-        //send conversation
-        const conversationSender = await getConversation(user?._id?.toString())
-        const conversationReceiver = await getConversation(msgByUserId)
-
-        io.to(user?._id?.toString()).emit('conversation', conversationSender)
-        io.to(msgByUserId).emit('conversation', conversationReceiver)
+        if (modifiedCount) await sendConversations(userId, partnerId)
     })
 
-    //disconnect
-    socket.on('disconnect', () => {
-        onlineUser.delete(user?._id?.toString())
-        // console.log('disconnect user ',socket.id)
-    })
+    const refreshOnlineUsers = () =>
+        sendOnlineUsers().catch((error) => console.error('Could not send online users', error))
+
+    // Another tab or device of the same user may still be connected, so the list is
+    // rebuilt from live connections instead of removing this user.
+    socket.on('disconnect', refreshOnlineUsers)
+
+    socket.join(userId)
+    refreshOnlineUsers()
 })
 
-module.exports = {
-    app,
-    server
-}
+module.exports = { app, server, io, connectRedis }

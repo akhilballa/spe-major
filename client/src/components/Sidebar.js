@@ -6,7 +6,6 @@ import { BiLogOut } from "react-icons/bi";
 import Avatar from './Avatar'
 import { useDispatch, useSelector } from 'react-redux';
 import EditUserDetails from './EditUserDetails';
-import Divider from './Divider';
 import { FiArrowUpLeft } from "react-icons/fi";
 import SearchUser from './SearchUser';
 import { FaImage } from "react-icons/fa6";
@@ -19,45 +18,37 @@ const Sidebar = () => {
     const [allUser,setAllUser] = useState([])
     const [openSearchUser,setOpenSearchUser] = useState(false)
     const socketConnection = useSelector(state => state?.user?.socketConnection)
+    const userId = user?._id
     const dispatch = useDispatch()
     const navigate = useNavigate()
 
     useEffect(()=>{
-        if(socketConnection){
-            socketConnection.emit('sidebar',user._id)
-            
-            socketConnection.on('conversation',(data)=>{
-                console.log('conversation',data)
-                
-                const conversationUserData = data.map((conversationUser,index)=>{
-                    if(conversationUser?.sender?._id === conversationUser?.receiver?._id){
-                        return{
-                            ...conversationUser,
-                            userDetails : conversationUser?.sender
-                        }
-                    }
-                    else if(conversationUser?.receiver?._id !== user?._id){
-                        return{
-                            ...conversationUser,
-                            userDetails : conversationUser.receiver
-                        }
-                    }else{
-                        return{
-                            ...conversationUser,
-                            userDetails : conversationUser.sender
-                        }
-                    }
-                })
+        if(!socketConnection || !userId) return
 
-                setAllUser(conversationUserData)
-            })
+        const loadConversations = ()=> socketConnection.emit('sidebar')
+
+        const handleConversation = (data)=>{
+            setAllUser(data.map((conversation)=>({
+                ...conversation,
+                userDetails : conversation?.receiver?._id === userId ? conversation?.sender : conversation?.receiver
+            })))
         }
-    },[socketConnection,user])
+
+        socketConnection.on('conversation',handleConversation)
+        // Also runs after a reconnect, to pick up anything missed while offline.
+        socketConnection.on('connect',loadConversations)
+        if(socketConnection.connected) loadConversations()
+
+        return ()=>{
+            socketConnection.off('conversation',handleConversation)
+            socketConnection.off('connect',loadConversations)
+        }
+    },[socketConnection,userId])
 
     const handleLogout = ()=>{
+        localStorage.removeItem('token')
         dispatch(logout())
         navigate("/email")
-        localStorage.clear()
     }
 
   return (
@@ -121,6 +112,7 @@ const Sidebar = () => {
                                         <Avatar
                                             imageUrl={conv?.userDetails?.profile_pic}
                                             name={conv?.userDetails?.name}
+                                            userId={conv?.userDetails?._id}
                                             width={40}
                                             height={40}
                                         />    

@@ -1,15 +1,14 @@
 ---
-- name: Deploy MERN Application
+- name: Deploy the chat app with Docker Compose
   hosts: all
-  become: false
-  vars:
-    ansible_become_pass: "123"
-
   tasks:
-    - name: Copy Docker Compose file
-      copy:
-        src: docker-compose.yml
-        dest: "{{ playbook_dir }}/docker-compose.yml"
+    - name: Create .env with a generated login key, if there isn't one
+      command: ./setup.sh
+      args:
+        chdir: "{{ playbook_dir }}"
+        creates: .env
 
-    - name: Run Docker Compose
-      command: docker-compose up -d
+    - name: Build and start the containers
+      command: docker compose up -d --build
+      args:
+        chdir: "{{ playbook_dir }}"

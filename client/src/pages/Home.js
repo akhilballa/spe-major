@@ -1,70 +1,60 @@
-import axios from 'axios'
 import React, { useEffect } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
+import toast from 'react-hot-toast'
+import { useDispatch } from 'react-redux'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { logout, setOnlineUser, setSocketConnection, setUser } from '../redux/userSlice'
 import Sidebar from '../components/Sidebar'
 import logo from '../assets/logo.png'
 import io from 'socket.io-client'
+import api, { backendUrl, errorMessage } from '../helpers/api'
 
 const Home = () => {
-  const user = useSelector(state => state.user)
   const dispatch = useDispatch()
   const navigate = useNavigate()
   const location = useLocation()
 
-  console.log('user', user)
-  const fetchUserDetails = async () => {
-    const l = localStorage.getItem('token')
-    try {
-      const URL = `${backendUrl}/api/user-details`
-      const response = await axios({
-        url: URL,
-        method: 'GET',  // Specify the HTTP method if needed (GET, POST, etc.)
-        headers: {
-          'Authorization': `Bearer ${l}`, // Add the Authorization header
-        },
-        withCredentials: true,  // If needed, include cookies
-      });
+  useEffect(() => {
+    const token = localStorage.getItem('token')
 
-
-      dispatch(setUser(response.data.data))
-
-      if (response.data.data.logout) {
-        dispatch(logout())
-        navigate("/email")
-      }
-      console.log("current user Details", response)
-    } catch (error) {
-      console.log("error", error)
+    const endSession = () => {
+      localStorage.removeItem('token')
+      dispatch(logout())
+      navigate('/email')
     }
-  }
 
-  useEffect(() => {
-    fetchUserDetails()
-  }, [])
-  const backendUrl = process.env.REACT_APP_BASE_URL
+    if (!token) {
+      endSession()
+      return
+    }
 
-  /***socket connection */
-  useEffect(() => {
-    const socketConnection = io(backendUrl, {
-      auth: {
-        token: localStorage.getItem('token')
-      },
+    api.get('/user-details')
+      .then((response) => dispatch(setUser(response.data.data)))
+      .catch((error) => {
+        if (error?.response?.status === 401) {
+          endSession()
+        } else {
+          toast.error(errorMessage(error))
+        }
+      })
+
+    // WebSocket only, with no HTTP long-polling fallback.
+    const socketConnection = io(backendUrl || window.location.origin, {
+      transports: ['websocket'],
+      auth: { token },
     })
 
-    socketConnection.on('onlineUser', (data) => {
-      console.log(data)
-      dispatch(setOnlineUser(data))
+    socketConnection.on('onlineUser', (data) => dispatch(setOnlineUser(data)))
+    socketConnection.on('connect_error', (error) => {
+      if (error.message === 'unauthorized') endSession()
     })
 
     dispatch(setSocketConnection(socketConnection))
 
     return () => {
       socketConnection.disconnect()
+      dispatch(setSocketConnection(null))
     }
-  }, [])
-
+  }, [dispatch, navigate])
 
   const basePath = location.pathname === '/'
   return (
@@ -94,6 +84,3 @@ const Home = () => {
 }
 
 export default Home
-
-
-

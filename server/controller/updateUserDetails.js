@@ -1,33 +1,23 @@
-const getUserDetailsFromToken = require("../helpers/getUserDetailsFromToken")
-const UserModel = require("../models/UserModel")
+const UserModel = require('../models/UserModel')
+const { isText, isOptionalUrl } = require('../helpers/validate')
 
-async function updateUserDetails(request,response){
+async function updateUserDetails(request, response) {
     try {
-        const token = request.cookies.token || ""
-
-        const user = await getUserDetailsFromToken(token)
-        
         const { name, profile_pic } = request.body
 
-        const updateUser = await UserModel.updateOne({ _id : user._id },{
-            name,
-            profile_pic
-        })
+        if (!isText(name) || !isOptionalUrl(profile_pic)) {
+            return response.status(400).json({ message: 'Provide a name', error: true })
+        }
 
-        const userInfomation = await UserModel.findById(user._id)
+        const user = await UserModel.findByIdAndUpdate(
+            request.user._id,
+            { name, profile_pic },
+            { returnDocument: 'after' }
+        ).select('-password')
 
-        return response.json({
-            message : "user updated successfull",
-            data : userInfomation,
-            success : true
-        })
-
-
+        return response.json({ message: 'User updated successfully', data: user, success: true })
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true
-        })
+        return response.status(500).json({ message: error.message || error, error: true })
     }
 }
 

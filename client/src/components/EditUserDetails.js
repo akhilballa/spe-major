@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import Avatar from './Avatar'
 import uploadFile from '../helpers/uploadFile'
 import Divider from './Divider'
-import axios from 'axios'
-import taost from 'react-hot-toast'
+import api, { errorMessage } from '../helpers/api'
+import toast from 'react-hot-toast'
 import { useDispatch } from 'react-redux'
 import { setUser } from '../redux/userSlice'
 
@@ -47,42 +47,27 @@ const EditUserDetails = ({ onClose, user }) => {
     }
     const handleUploadPhoto = async (e) => {
         const file = e.target.files[0]
+        if (!file) return
 
-        const uploadPhoto = await uploadFile(file)
-
-        setData((preve) => {
-            return {
-                ...preve,
-                profile_pic: uploadPhoto?.url
-            }
-        })
+        try {
+            const url = await uploadFile(file)
+            setData((preve) => ({ ...preve, profile_pic: url }))
+        } catch (error) {
+            toast.error(errorMessage(error))
+        }
     }
-    const backendUrl = process.env.REACT_APP_BASE_URL
 
     const handleSubmit = async (e) => {
         e.preventDefault()
         e.stopPropagation()
         try {
-            const URL = `${backendUrl}/api/update-user`
+            const response = await api.post('/update-user', data)
 
-            const response = await axios({
-                method: 'post',
-                url: URL,
-                data: data,
-                withCredentials: true
-            })
-
-            console.log('response', response)
-            taost.success(response?.data?.message)
-
-            if (response.data.success) {
-                dispatch(setUser(response.data.data))
-                onClose()
-            }
-
+            toast.success(response.data.message)
+            dispatch(setUser(response.data.data))
+            onClose()
         } catch (error) {
-            console.log(error)
-            taost.error()
+            toast.error(errorMessage(error))
         }
     }
     return (
@@ -118,6 +103,7 @@ const EditUserDetails = ({ onClose, user }) => {
                                 <input
                                     type='file'
                                     id='profile_pic'
+                                    accept='image/*'
                                     className='hidden'
                                     onChange={handleUploadPhoto}
                                     ref={uploadPhotoRef}
@@ -128,8 +114,8 @@ const EditUserDetails = ({ onClose, user }) => {
 
                     <Divider />
                     <div className='flex gap-2 w-fit ml-auto '>
-                        <button onClick={onClose} className='border-primary border text-primary px-4 py-1 rounded hover:bg-primary hover:text-white'>Cancel</button>
-                        <button onClick={handleSubmit} className='border-primary bg-primary text-white border px-4 py-1 rounded hover:bg-secondary'>Save</button>
+                        <button type='button' onClick={onClose} className='border-primary border text-primary px-4 py-1 rounded hover:bg-primary hover:text-white'>Cancel</button>
+                        <button type='submit' className='border-primary bg-primary text-white border px-4 py-1 rounded hover:bg-secondary'>Save</button>
                     </div>
                 </form>
             </div>

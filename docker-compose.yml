@@ -1,35 +1,39 @@
 services:
   frontend:
-    image: akhilballa112/chat-app:frontend-35    
-    container_name: chat-frontend
+    build:
+      context: ./client
+      args:
+        REACT_APP_BASE_URL: http://localhost:8081
+        REACT_APP_CLOUDINARY_CLOUD_NAME: ${REACT_APP_CLOUDINARY_CLOUD_NAME}
     restart: always
     ports:
-      - "3000:80"
-    environment:
-      REACT_APP_CLOUDINARY_CLOUD_NAME: dc5tnb82m       
-      REACT_APP_BACKEND_URL: http://localhost:8081  
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
       - backend
-    networks:
-      - app-network
 
   backend:
-    image: akhilballa112/chat-app:backend-35      
-    container_name: chat-backend
+    build: ./server
     restart: always
     ports:
       - "8081:8080"
     environment:
-      MONGODB_URI: mongodb://localhost:27017/
-      JWT_SECRET_KEY: jhdcjhsdvchjsdhbfasdgbvs    
-      FRONTEND_URL: http://localhost:3000
-      PORT: 8080
-    networks:
-      - app-network
+      MONGODB_URI: mongodb://mongo:27017/chatapp
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Run ./setup.sh first}
+      FRONTEND_URL: http://localhost:${FRONTEND_PORT:-3000}
+    depends_on:
+      - mongo
+      - redis
 
-networks:
-  app-network:
-    driver: bridge
+  mongo:
+    image: mongo:6.0
+    restart: always
+    volumes:
+      - mongo-data:/data/db
 
+  redis:
+    image: redis:7-alpine
+    restart: always
 
-# finally done with project akjdnfkjasdnkjadsklfsfljksdfnlakdf
+volumes:
+  mongo-data:
