@@ -1,40 +1,12 @@
-# FROM node:18.0.0-alpine
-
-# # Set working directory
-# WORKDIR /
-
-# # Copy the package.json files
-# COPY package*.json ./
-
-# # Install dependencies
-# RUN npm install
-
-# # Copy the rest of the backend code
-# COPY . .
-
-# # Set memory limits for Node.js (optional but helpful for large apps)
-# ENV NODE_OPTIONS=--max_old_space_size=1024
-
-# # Expose the port for the backend
-# EXPOSE 8080
-
-# # Start the app in development mode
-# CMD ["npm", "run", "start"] 
-
-
-FROM node:18-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
-# Install dependencies first
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --omit=dev
 
-# Copy backend source
 COPY . .
 
-# Expose backend port
+USER node
 EXPOSE 8080
-
-# If your server uses `node server.js`, change below:
-CMD ["npm", "start"]
+CMD ["node", "index.js"]

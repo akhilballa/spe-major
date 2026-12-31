@@ -13,24 +13,19 @@ import Loading from './Loading';
 import backgroundImage from '../assets/wallapaper.jpeg'
 import { IoMdSend } from "react-icons/io";
 import moment from 'moment'
+import toast from 'react-hot-toast'
+import { errorMessage } from '../helpers/api'
+
+const NO_USER = { name : "", email : "", profile_pic : "", _id : "" }
+const EMPTY_MESSAGE = { text : "", imageUrl : "", videoUrl : "" }
 
 const MessagePage = () => {
-  const params = useParams()
+  const { userId : partnerId } = useParams()
   const socketConnection = useSelector(state => state?.user?.socketConnection)
   const user = useSelector(state => state?.user)
-  const [dataUser,setDataUser] = useState({
-    name : "",
-    email : "",
-    profile_pic : "",
-    online : false,
-    _id : ""
-  })
+  const [dataUser,setDataUser] = useState(NO_USER)
   const [openImageVideoUpload,setOpenImageVideoUpload] = useState(false)
-  const [message,setMessage] = useState({
-    text : "",
-    imageUrl : "",
-    videoUrl : ""
-  })
+  const [message,setMessage] = useState(EMPTY_MESSAGE)
   const [loading,setLoading] = useState(false)
   const [allMessage,setAllMessage] = useState([])
   const currentMessage = useRef(null)
@@ -45,21 +40,24 @@ const MessagePage = () => {
     setOpenImageVideoUpload(preve => !preve)
   }
 
-  const handleUploadImage = async(e)=>{
+  const uploadAttachment = async(e,field)=>{
     const file = e.target.files[0]
+    e.target.value = ""   // so the same file can be picked again
+    if(!file) return
 
     setLoading(true)
-    const uploadPhoto = await uploadFile(file)
-    setLoading(false)
     setOpenImageVideoUpload(false)
-
-    setMessage(preve => {
-      return{
-        ...preve,
-        imageUrl : uploadPhoto.url
-      }
-    })
+    try {
+      const url = await uploadFile(file)
+      setMessage(preve => ({ ...preve, [field] : url }))
+    } catch (error) {
+      toast.error(errorMessage(error))
+    } finally {
+      setLoading(false)
+    }
   }
+
+  const handleUploadImage = (e)=> uploadAttachment(e,'imageUrl')
   const handleClearUploadImage = ()=>{
     setMessage(preve => {
       return{
@@ -69,21 +67,7 @@ const MessagePage = () => {
     })
   }
 
-  const handleUploadVideo = async(e)=>{
-    const file = e.target.files[0]
-
-    setLoading(true)
-    const uploadPhoto = await uploadFile(file)
-    setLoading(false)
-    setOpenImageVideoUpload(false)
-
-    setMessage(preve => {
-      return{
-        ...preve,
-        videoUrl : uploadPhoto.url
-      }
-    })
-  }
+  const handleUploadVideo = (e)=> uploadAttachment(e,'videoUrl')
   const handleClearUploadVideo = ()=>{
     setMessage(preve => {
       return{
@@ -93,27 +77,54 @@ const MessagePage = () => {
     })
   }
 
+  // A half-written message or attachment belongs to the chat it was started in.
   useEffect(()=>{
-      if(socketConnection){
-        socketConnection.emit('message-page',params.userId)
+    setDataUser(NO_USER)
+    setAllMessage([])
+    setMessage(EMPTY_MESSAGE)
+  },[partnerId])
 
-        socketConnection.emit('seen',params.userId)
+  useEffect(()=>{
+    if(!socketConnection) return
 
-        socketConnection.on('message-user',(data)=>{
-          setDataUser(data)
-        }) 
-        
-        socketConnection.on('message',(data)=>{
-          console.log('message data',data)
-          setAllMessage(data)
-        })
+    const loadChat = ()=>{
+      socketConnection.emit('message-page',partnerId)
+      socketConnection.emit('seen',partnerId)
+    }
 
+    const handleMessageUser = (data)=>{
+      if(data._id === partnerId) setDataUser(data)
+    }
 
-      }
-  },[socketConnection,params?.userId,user])
+    // Every message event says which chat it is for. Other chats only update the sidebar.
+    const handleHistory = (data)=>{
+      if(data.userId === partnerId) setAllMessage(data.messages)
+    }
+
+    const handleNewMessage = (data)=>{
+      if(data.userId !== partnerId) return
+
+      setAllMessage(preve => preve.some(msg => msg._id === data.message._id) ? preve : [...preve,data.message])
+      if(data.message.msgByUserId === partnerId) socketConnection.emit('seen',partnerId)
+    }
+
+    socketConnection.on('message-user',handleMessageUser)
+    socketConnection.on('message',handleHistory)
+    socketConnection.on('new message',handleNewMessage)
+    // Also runs after a reconnect, to pick up anything missed while offline.
+    socketConnection.on('connect',loadChat)
+    if(socketConnection.connected) loadChat()
+
+    return ()=>{
+      socketConnection.off('message-user',handleMessageUser)
+      socketConnection.off('message',handleHistory)
+      socketConnection.off('new message',handleNewMessage)
+      socketConnection.off('connect',loadChat)
+    }
+  },[socketConnection,partnerId])
 
   const handleOnChange = (e)=>{
-    const { name, value} = e.target
+    const { value } = e.target
 
     setMessage(preve => {
       return{
@@ -126,23 +137,18 @@ const MessagePage = () => {
   const handleSendMessage = (e)=>{
     e.preventDefault()
 
-    if(message.text || message.imageUrl || message.videoUrl){
-      if(socketConnection){
-        socketConnection.emit('new message',{
-          sender : user?._id,
-          receiver : params.userId,
-          text : message.text,
-          imageUrl : message.imageUrl,
-          videoUrl : message.videoUrl,
-          msgByUserId : user?._id
-        })
-        setMessage({
-          text : "",
-          imageUrl : "",
-          videoUrl : ""
-        })
-      }
+    if(!message.text.trim() && !message.imageUrl && !message.videoUrl) return
+
+    if(!socketConnection?.connected){
+      toast.error('You are offline. Try again in a moment.')
+      return
     }
+
+    // The server knows who is sending from the login, so only the receiver is needed.
+    socketConnection.emit('new message',{ receiver : partnerId, ...message },(reply)=>{
+      if(reply?.error) toast.error(reply.message)
+    })
+    setMessage(EMPTY_MESSAGE)
   }
 
 
@@ -166,7 +172,7 @@ const MessagePage = () => {
                      <h3 className='font-semibold text-lg my-0 text-ellipsis line-clamp-1'>{dataUser?.name}</h3>
                      <p className='-my-2 text-sm'>
                       {
-                        dataUser.online ? <span className='text-primary'>online</span> : <span className='text-slate-400'>offline</span>
+                        user.onlineUser.includes(partnerId) ? <span className='text-primary'>online</span> : <span className='text-slate-400'>offline</span>
                       }
                      </p>
                   </div>
@@ -186,14 +192,15 @@ const MessagePage = () => {
                   {/**all message show here */}
                   <div className='flex flex-col gap-2 py-2 mx-2' ref={currentMessage}>
                     {
-                      allMessage.map((msg,index)=>{
+                      allMessage.map((msg)=>{
                         return(
-                          <div className={` p-1 py-1 rounded w-fit max-w-[280px] md:max-w-sm lg:max-w-md ${user._id === msg?.msgByUserId ? "ml-auto bg-teal-100" : "bg-white"}`}>
+                          <div key={msg._id} className={` p-1 py-1 rounded w-fit max-w-[280px] md:max-w-sm lg:max-w-md ${user._id === msg?.msgByUserId ? "ml-auto bg-teal-100" : "bg-white"}`}>
                             <div className='w-full relative'>
                               {
                                 msg?.imageUrl && (
                                   <img 
                                     src={msg?.imageUrl}
+                                    alt='shared'
                                     className='w-full h-full object-scale-down'
                                   />
                                 )
@@ -209,7 +216,7 @@ const MessagePage = () => {
                               }
                             </div>
                             <p className='px-2'>{msg.text}</p>
-                            <p className='text-xs ml-auto w-fit'>{moment(msg.createdAt).format('hh:mm')}</p>
+                            <p className='text-xs ml-auto w-fit'>{moment(msg.createdAt).format('hh:mm A')}</p>
                           </div>
                         )
                       })
@@ -292,6 +299,7 @@ const MessagePage = () => {
                           <input 
                             type='file'
                             id='uploadImage'
+                            accept='image/*'
                             onChange={handleUploadImage}
                             className='hidden'
                           />
@@ -299,6 +307,7 @@ const MessagePage = () => {
                           <input 
                             type='file'
                             id='uploadVideo'
+                            accept='video/*'
                             onChange={handleUploadVideo}
                             className='hidden'
                           />

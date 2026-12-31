@@ -7,7 +7,7 @@ spec:
   selector:
     matchLabels:
       app: backend
-  replicas: 1
+  replicas: 2
   template:
     metadata:
       labels:
@@ -27,14 +27,22 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
           env:
+            - name: REDIS_URL
+              value: "redis://redis:6379"
             - name: FRONTEND_URL
               value: "http://localhost"
             - name: MONGODB_URI
-              valueFrom:
-                secretKeyRef:
-                  name: mern-backend-secret
-                  key: MONGODB_URI
+              value: "mongodb://mongo:27017/chatapp"
             - name: JWT_SECRET_KEY
               valueFrom:
                 secretKeyRef:

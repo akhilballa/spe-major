@@ -1,20 +1,18 @@
 const jwt = require('jsonwebtoken')
 const UserModel = require('../models/UserModel')
 
-const getUserDetailsFromToken = async(token)=>{
-    
-    if(!token){
-        return {
-            message : "session out",
-            logout : true,
-        }
+// Returns the user the token belongs to, or null if the token is missing, invalid or expired.
+const getUserDetailsFromToken = async (token) => {
+    if (!token) return null
+
+    let decoded
+    try {
+        decoded = jwt.verify(token, process.env.JWT_SECRET_KEY)
+    } catch {
+        return null
     }
 
-    const decode = await jwt.verify(token,process.env.JWT_SECRET_KEY)
-
-    const user = await UserModel.findById(decode.id).select('-password')
-
-    return user
+    return UserModel.findById(decoded.id).select('-password')
 }
 
 module.exports = getUserDetailsFromToken

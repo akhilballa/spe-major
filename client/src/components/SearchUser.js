@@ -3,7 +3,7 @@ import { IoSearchOutline } from "react-icons/io5";
 import Loading from './Loading';
 import UserSearchCard from './UserSearchCard';
 import toast from 'react-hot-toast'
-import axios from 'axios';
+import api, { errorMessage } from '../helpers/api';
 import { IoClose } from "react-icons/io5";
 
 const SearchUser = ({ onClose }) => {
@@ -11,28 +11,19 @@ const SearchUser = ({ onClose }) => {
     const [loading, setLoading] = useState(false)
     const [search, setSearch] = useState("")
 
-    const backendUrl = process.env.REACT_APP_BASE_URL
-    const handleSearchUser = async () => {
-        const URL = `${backendUrl}/api/search-user`
-        try {
-            setLoading(true)
-            const response = await axios.post(URL, {
-                search: search
-            })
-            setLoading(false)
-
-            setSearchUser(response.data.data)
-
-        } catch (error) {
-            toast.error(error?.response?.data?.message)
-        }
-    }
-
     useEffect(() => {
-        handleSearchUser()
+        // Ignore the answer to an older search that arrives after a newer one.
+        let isCurrent = true
+        setLoading(true)
+
+        api.post('/search-user', { search })
+            .then((response) => isCurrent && setSearchUser(response.data.data))
+            .catch((error) => isCurrent && toast.error(errorMessage(error)))
+            .finally(() => isCurrent && setLoading(false))
+
+        return () => { isCurrent = false }
     }, [search])
 
-    console.log("searchUser", searchUser)
     return (
         <div className='fixed top-0 bottom-0 left-0 right-0 bg-slate-700 bg-opacity-40 p-2 z-10'>
             <div className='w-full max-w-lg mx-auto mt-10'>
@@ -61,7 +52,7 @@ const SearchUser = ({ onClose }) => {
 
                     {
                         loading && (
-                            <p><Loading /></p>
+                            <Loading />
                         )
                     }
 

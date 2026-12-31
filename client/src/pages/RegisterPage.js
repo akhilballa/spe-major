@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { IoClose } from "react-icons/io5";
 import { Link, useNavigate } from 'react-router-dom';
 import uploadFile from '../helpers/uploadFile';
-import axios from 'axios'
+import api, { errorMessage } from '../helpers/api'
 import toast from 'react-hot-toast';
 
 const RegisterPage = () => {
@@ -28,34 +28,30 @@ const RegisterPage = () => {
 
   const handleUploadPhoto = async (e) => {
     const file = e.target.files[0]
+    e.target.value = ""
+    if (!file) return
 
-    const uploadPhoto = await uploadFile(file)
-
-    setUploadPhoto(file)
-
-    setData((preve) => {
-      return {
-        ...preve,
-        profile_pic: uploadPhoto?.url
-      }
-    })
+    try {
+      const url = await uploadFile(file)
+      setUploadPhoto(file)
+      setData((preve) => ({ ...preve, profile_pic: url }))
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
   }
   const handleClearUploadPhoto = (e) => {
     e.stopPropagation()
     e.preventDefault()
     setUploadPhoto(null)
+    setData((preve) => ({ ...preve, profile_pic: "" }))
   }
-  const backendUrl = process.env.REACT_APP_BASE_URL
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     e.stopPropagation()
 
-    const URL = `${backendUrl}/api/register`
-
     try {
-      const response = await axios.post(URL, data)
-      console.log("response", response)
+      const response = await api.post('/register', data)
 
       toast.success(response.data.message)
 
@@ -71,9 +67,8 @@ const RegisterPage = () => {
 
       }
     } catch (error) {
-      toast.error(error?.response?.data?.message)
+      toast.error(errorMessage(error))
     }
-    console.log('data', data)
   }
 
 
@@ -150,6 +145,7 @@ const RegisterPage = () => {
               type='file'
               id='profile_pic'
               name='profile_pic'
+              accept='image/*'
               className='bg-slate-100 px-2 py-1 focus:outline-primary hidden'
               onChange={handleUploadPhoto}
             />

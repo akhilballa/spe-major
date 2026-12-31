@@ -1,13 +1,10 @@
 import React, { useEffect, useState } from 'react'
-import { IoClose } from "react-icons/io5";
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import uploadFile from '../helpers/uploadFile';
-import axios from 'axios'
+import api, { errorMessage } from '../helpers/api'
 import toast from 'react-hot-toast';
-import { PiUserCircle } from "react-icons/pi";
 import Avatar from '../components/Avatar';
 import { useDispatch } from 'react-redux';
-import { setToken, setUser } from '../redux/userSlice';
+import { setToken } from '../redux/userSlice';
 
 const CheckPasswordPage = () => {
   const [data, setData] = useState({
@@ -22,7 +19,7 @@ const CheckPasswordPage = () => {
     if (!location?.state?.name) {
       navigate('/email')
     }
-  }, [])
+  }, [location, navigate])
 
   const handleOnChange = (e) => {
     const { name, value } = e.target
@@ -34,23 +31,15 @@ const CheckPasswordPage = () => {
       }
     })
   }
-  const backendUrl = process.env.REACT_APP_BASE_URL
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     e.stopPropagation()
 
-    const URL = `${backendUrl}/api/password`
-
     try {
-      const response = await axios({
-        method: 'post',
-        url: URL,
-        data: {
-          userId: location?.state?._id,
-          password: data.password
-        },
-        withCredentials: true
+      const response = await api.post('/password', {
+        userId: location?.state?._id,
+        password: data.password
       })
 
       toast.success(response.data.message)
@@ -65,7 +54,7 @@ const CheckPasswordPage = () => {
         navigate('/')
       }
     } catch (error) {
-      toast.error(error?.response?.data?.message)
+      toast.error(errorMessage(error))
     }
   }
 

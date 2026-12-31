@@ -1,8 +1,6 @@
 import React, { useState } from 'react'
-import { IoClose } from "react-icons/io5";
 import { Link, useNavigate } from 'react-router-dom';
-import uploadFile from '../helpers/uploadFile';
-import axios from 'axios'
+import api, { errorMessage } from '../helpers/api'
 import toast from 'react-hot-toast';
 import { PiUserCircle } from "react-icons/pi";
 
@@ -27,13 +25,8 @@ const CheckEmailPage = () => {
     e.preventDefault()
     e.stopPropagation()
 
-    const backendUrl = process.env.REACT_APP_BASE_URL
-
-
-    const URL = `${backendUrl}/api/email`
-
     try {
-      const response = await axios.post(URL, data)
+      const response = await api.post('/email', data)
 
       toast.success(response.data.message)
 
@@ -46,7 +39,7 @@ const CheckEmailPage = () => {
         })
       }
     } catch (error) {
-      toast.error(error?.response?.data?.message)
+      toast.error(errorMessage(error))
     }
   }
 

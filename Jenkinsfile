@@ -9,6 +9,8 @@ pipeline {
 
     FRONTEND_TAG = 'frontend'
     BACKEND_TAG  = 'backend'
+
+    CLOUDINARY_CLOUD_NAME = 'dc5tnb82m'
   }
 
   stages {
@@ -60,7 +62,7 @@ JSON
 
           sh '''
             echo "Building frontend image: ${FRONTEND_IMAGE}"
-            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build --build-arg REACT_APP_BASE_URL=http://localhost/api/v1 -t "${FRONTEND_IMAGE}" .
+            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build --build-arg REACT_APP_CLOUDINARY_CLOUD_NAME="${CLOUDINARY_CLOUD_NAME}" -t "${FRONTEND_IMAGE}" .
           '''
         }
       }

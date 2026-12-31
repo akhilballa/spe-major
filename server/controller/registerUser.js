@@ -1,44 +1,34 @@
-const UserModel = require("../models/UserModel")
 const bcryptjs = require('bcryptjs')
+const UserModel = require('../models/UserModel')
+const { isText, isOptionalUrl } = require('../helpers/validate')
 
-async function registerUser(request,response){
+const DUPLICATE_KEY = 11000
+
+async function registerUser(request, response) {
     try {
-        const { name, email , password, profile_pic } = request.body
+        const { name, email, password, profile_pic } = request.body
 
-        const checkEmail = await UserModel.findOne({ email }) //{ name,email}  // null
-
-        if(checkEmail){
-            return response.status(400).json({
-                message : "User already exists",
-                error : true,
-            })
+        if (!isText(name) || !isText(email) || !isText(password) || !isOptionalUrl(profile_pic)) {
+            return response.status(400).json({ message: 'Provide name, email and password', error: true })
         }
 
-        //password into hashpassword
-        const salt = await bcryptjs.genSalt(10)
-        const hashpassword = await bcryptjs.hash(password,salt)
-
-        const payload = {
+        const user = await UserModel.create({
             name,
             email,
             profile_pic,
-            password : hashpassword
-        }
-
-        const user = new UserModel(payload)
-        const userSave = await user.save()
+            password: await bcryptjs.hash(password, 10)
+        })
 
         return response.status(201).json({
-            message : "User created successfully",
-            data : userSave,
-            success : true
+            message: 'User created successfully',
+            data: { _id: user._id, name: user.name, email: user.email, profile_pic: user.profile_pic },
+            success: true
         })
-
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true
-        })
+        if (error.code === DUPLICATE_KEY) {
+            return response.status(400).json({ message: 'User already exists', error: true })
+        }
+        return response.status(500).json({ message: error.message || error, error: true })
     }
 }
 
