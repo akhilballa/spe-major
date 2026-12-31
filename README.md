@@ -1,294 +1,173 @@
-# SPE Major Project – Real‑Time Chat Application
+# 💬 Chat App
 
-## 📌 Project Overview
+A simple chat app, like WhatsApp, that runs in your web browser. You can send messages, photos and videos to another person and see their replies instantly.
 
-This project is a **full‑stack real‑time chat application** developed as part of the **SPE Major Project**. It demonstrates how to design, build, and deploy a scalable messaging system using modern web technologies and DevOps practices.
+![A chat between two people](docs/images/chat.png)
 
-The application allows multiple users to communicate in **real time** using WebSockets, while messages and user data are persisted in a database. The project also focuses heavily on **deployment automation**, making it suitable for real‑world production scenarios.
+**This guide has two parts:**
 
----
+1. [Start the app](#part-1-start-the-app) (about 15 minutes the first time)
+2. [Use the app](#part-2-use-the-app)
 
-## ✨ Key Features
-
-- 🔐 User authentication and session management
-- 💬 Real‑time one‑to‑one chat over WebSockets, with image and video sharing
-- 🟢 Online status, last seen, "typing…" and unread counts
-- ✅ Sent, delivered and read ticks
-- ↩️ Reply to a message, and delete for everyone
-- 🔁 Several backend replicas, kept in sync through Redis
-- 🗂 Persistent message storage in MongoDB
-- ⚡ Fast and responsive frontend using React
-- 🔄 Centralized state management with Redux Toolkit
-- 🐳 Docker & Docker‑Compose support
-- ☸️ Kubernetes deployment configuration
-- 🤖 CI/CD automation using Jenkins
-- 📦 Infrastructure automation with Ansible
+> The app runs on your own computer. If someone has already started it for you, skip to [Part 2](#part-2-use-the-app).
 
 ---
 
-## 🏗️ System Architecture
+## Part 1: Start the app
 
-```
-Browser (React)
-     │
-     │ HTTP / WebSocket
-     ▼
-Node.js + Express + Socket.io
-     │
-     │ Database Queries
-     ▼
-MongoDB  (and Redis, which carries live messages between backend replicas)
-```
+You don't need to know any programming. Just follow the steps in order.
 
-- **Frontend** handles UI and user interactions
-- **Backend** manages APIs, authentication, and real‑time events
-- **Socket.io** enables bidirectional real‑time communication. It is set to WebSocket only, with no HTTP long-polling fallback, so replicas need no sticky sessions
-- **MongoDB** stores users, chats, and messages
+### Step 1. Install Docker Desktop
 
----
+Docker Desktop is a free program that runs the app for you.
 
-## 🧰 Tech Stack
+1. Download it from [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/).
+2. Install it like any other program.
+3. Open it, and wait until it says it is running. Keep it open.
 
-### Frontend
-- React
-- Redux Toolkit
-- JavaScript (ES6+)
-- HTML & CSS
+### Step 2. Download the app
 
-### Backend
-- Node.js
-- Express.js
-- Socket.io
+1. At the top of this page, click the green **Code** button, then **Download ZIP**.
+2. Open your **Downloads** folder and unzip the file. You will get a folder called **spe-major-main**.
 
-### Database
-- MongoDB
+### Step 3. Open a command window in that folder
 
-### DevOps & Deployment
-- Docker
-- Docker Compose
-- Kubernetes
-- Jenkins
-- Ansible
+- **Mac:** open the **Terminal** app. Type `cd ` (with a space after it), drag the **spe-major-main** folder into the window, and press **Enter**.
+- **Windows:** open the **spe-major-main** folder, right-click an empty area, and choose **Open in Terminal**.
 
----
+> On Windows, if you see another **spe-major-main** folder inside the first one, open that one.
 
-## 📂 Project Structure
+### Step 4. Prepare the app (first time only)
 
-```
-spe-major/
-│
-├── client/                 # Frontend (React)
-│   ├── src/
-│   ├── public/
-│   └── package.json
-│
-├── server/                 # Backend (Node.js + Express)
-│   ├── controller/
-│   ├── models/
-│   ├── routes/
-│   ├── socket/
-│   ├── test/
-│   └── package.json
-│
-├── docker-compose.yml      # Multi-container setup
-├── Jenkinsfile             # CI/CD pipeline
-├── k8/                     # Kubernetes manifests
-├── inventory               # Ansible inventory
-├── playbook.yml            # Ansible playbook
-├── setup.sh                # Setup script
-└── README.md
-```
+Copy the line for your computer, paste it into the window, and press **Enter**. It creates a private key that keeps logins safe.
 
----
-
-## ⚙️ Prerequisites
-
-Make sure the following are installed:
-
-- Node.js (v20.19 or later)
-- npm or yarn
-- MongoDB (local or Atlas)
-- Docker & Docker Compose
-- (Optional) Kubernetes cluster (Minikube / EKS / AKS)
-
----
-
-## 🚀 Running the Project Locally (Without Docker)
-
-### 1️⃣ Clone the Repository
+**Mac:**
 
 ```bash
-git clone https://github.com/akhilballa/spe-major.git
-cd spe-major
+bash setup.sh
 ```
 
----
+**Windows:**
 
-### 2️⃣ Backend Setup
+```powershell
+"JWT_SECRET_KEY=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))`nREACT_APP_CLOUDINARY_CLOUD_NAME=dc5tnb82m" | Out-File -Encoding ascii .env
+```
+
+### Step 5. Start it
+
+Paste this and press **Enter**:
 
 ```bash
-cd server
-npm install
+docker compose up --build -d
 ```
 
-Create a `.env` file inside `server/`:
+The first time takes a few minutes, because it downloads what it needs. It is finished when you can type in the window again.
 
-```env
-PORT=8081
-MONGODB_URI=mongodb://localhost:27017/chatapp
-JWT_SECRET_KEY=your_secret_key
-```
+### Step 6. Open the app
 
-Start the backend server:
+Open your web browser and go to **http://localhost:3000**
 
-```bash
-npm start
-```
+You should see **"Welcome to Chat app!"** 🎉
 
-Server will run on:
+### Stopping and starting again
 
-```
-http://localhost:8081
-```
+Do Step 3 first, then paste one of these:
+
+| I want to… | Paste this |
+|---|---|
+| Stop the app | `docker compose down` |
+| Start it again | `docker compose up -d` |
+
+Your accounts and messages are kept when you stop the app.
 
 ---
 
-### 3️⃣ Frontend Setup
+## Part 2: Use the app
 
-Open a new terminal:
+### Create your account
 
-```bash
-cd client
-npm install
-export REACT_APP_BASE_URL=http://localhost:8081
-export REACT_APP_CLOUDINARY_CLOUD_NAME=your_cloud_name
-npm start
-```
+1. Click **Register**.
+2. Enter your name, email and a password. A photo is optional.
+3. Click **Register**.
 
-Frontend will run on:
+> Remember your password. It can't be reset yet.
 
-```
-http://localhost:3000
-```
+### Log in
 
----
+1. Enter your email and click **Let's Go**.
+2. Enter your password and click **Login**.
 
-## 🐳 Running with Docker Compose (Recommended)
+You stay logged in for one day.
 
-This is the **easiest way** to run the entire stack.
+### Start a chat
 
-### 1️⃣ Start Containers
+1. Click the **person with a plus sign** on the left.
+2. Type the other person's name or email. They need an account too.
+3. Click their name.
 
-From the root directory (the first command creates `.env` with a generated key):
+**Trying it alone?** Make two accounts. Use one in your normal browser window and the other in a private (incognito) window. Put the windows side by side and chat with yourself.
 
-```bash
-./setup.sh
-docker compose up --build
-```
+### Send a message
 
-Open http://localhost:3000. If that port is taken, use another one: `FRONTEND_PORT=3090 docker compose up --build`.
+Type at the bottom of the screen and press **Enter**, or click the arrow.
 
-### 2️⃣ Stop Containers
+### Send a photo or video
 
-```bash
-docker compose down
-```
+1. Click the **+** next to the message box.
+2. Choose **Image** or **Video** and pick your file.
+3. Wait for the preview, add some words if you like, and click the arrow.
 
-Services started:
-- Frontend
-- Backend
-- MongoDB
-- Redis
+You need an internet connection for this.
 
----
+### Reply or delete
 
-## ☸️ Kubernetes Deployment (Optional)
+Move your mouse over a message and click the **small arrow** in its corner. On a phone-sized screen the arrow is always visible.
 
-### 1️⃣ Apply Kubernetes Configurations
+- **Reply** shows the original message above your answer.
+- **Delete for everyone** removes the message for both of you. You can only delete your own messages, and you can't undo it.
 
-The cluster needs the nginx ingress controller (`minikube addons enable ingress`).
+![The menu with Reply and Delete for everyone](docs/images/message-menu.png)
 
-```bash
-kubectl create namespace mern-app
-kubectl -n mern-app create secret generic mern-backend-secret \
-  --from-literal=JWT_SECRET_KEY="$(openssl rand -hex 32)"
-kubectl apply -f k8/
-```
+### What the ticks mean
 
-Or let Ansible do the same: `JWT_SECRET_KEY=... ansible-playbook -i inventory-k8 playbook-k8.yml`
-(needs `ansible-galaxy collection install kubernetes.core`).
+| You see | It means |
+|---|---|
+| One grey tick | Sent |
+| Two grey ticks | It reached the other person |
+| Two blue ticks | They have read it |
 
-### 2️⃣ Check Pods & Services
+### Other things you'll see
 
-```bash
-kubectl -n mern-app get pods
-kubectl -n mern-app get services
-```
+- **Green dot** or **online**: the person is using the app now.
+- **last seen**: when they last used it.
+- **typing…**: they are writing to you.
+- **A number next to a name**: how many new messages you have.
+
+### Change your name or photo, or log out
+
+Both are at the bottom left. Click your **picture** to change your name or photo. Click the **door with an arrow** below it to log out.
 
 ---
 
-## 🤖 CI/CD Pipeline (Jenkins)
+## Something not working?
 
-- The `Jenkinsfile` defines:
-  - Code checkout
-  - Docker image builds for the frontend and backend
-  - Pushing both images to Docker Hub
+| Problem | What to do |
+|---|---|
+| "docker: command not found", or "Cannot connect to the Docker daemon" | Open Docker Desktop, wait until it is running, then try again. |
+| "no configuration file provided" | The command window is in the wrong folder. Do Step 3 again. |
+| "Run ./setup.sh first" | Do Step 4, then Step 5. |
+| "port is already allocated" | Another program is using the same address. Close it and do Step 5 again. |
+| The page doesn't open | Wait a minute and refresh. Check that Docker Desktop is running. |
+| "User does not exist" | Check the spelling of your email, or register first. |
+| I can't find my friend in the search | They need to register in the same app first. |
+| My photo won't send | Check your internet connection and try a smaller file. |
 
-Trigger pipeline manually or via GitHub webhook.
-
----
-
-## 📦 Ansible Automation
-
-To provision servers or configure deployments:
-
-```bash
-ansible-playbook -i inventory playbook.yml
-```
+**Can I chat with someone on another computer?** Not with these steps. The app only works on the computer it runs on.
 
 ---
 
-## 🔐 Environment Variables Summary
+## For developers
 
-| Variable | Description |
-|--------|------------|
-| PORT | Backend server port |
-| MONGODB_URI | MongoDB connection string |
-| JWT_SECRET_KEY | Key that signs login tokens (required) |
-| FRONTEND_URL | Address allowed to call the API |
-| REDIS_URL | Redis address, needed when running several backend replicas |
-| REACT_APP_BASE_URL | Backend address, read when the frontend is built. Empty means the same address as the page |
-| REACT_APP_CLOUDINARY_CLOUD_NAME | Cloudinary account for image and video uploads, read when the frontend is built |
+How it is built, tested and deployed (React, Node.js, WebSockets, MongoDB, Redis, Docker, Kubernetes, Jenkins and Ansible) is in the **[technical guide](docs/TECHNICAL.md)**.
 
----
-
-## 🧪 Common Commands Cheat Sheet
-
-```bash
-# Install dependencies
-npm install
-
-# Run the backend tests
-cd server && npm test
-
-# Start backend
-npm start
-
-# Start frontend
-npm start
-
-# Docker compose
-docker compose up --build
-
-# Kubernetes deploy
-kubectl apply -f k8/
-```
-
----
-
-## 👨‍💻 Author
-
-**Akhil Balla**  
-SPE Major Project
-
----
+Made by **Akhil Balla**
