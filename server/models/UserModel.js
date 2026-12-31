@@ -17,6 +17,9 @@ const userSchema =  new mongoose.Schema({
     profile_pic : {
         type : String,
         default : ""
+    },
+    lastSeen : {
+        type : Date
     }
 },{
     timestamps : true

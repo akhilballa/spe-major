@@ -12,6 +12,9 @@ const { ConversationModel, MessageModel } = require('../models/ConversationModel
 
 const MAX_TEXT_LENGTH = 5000
 
+// The quoted message shown above a reply.
+const QUOTE = { path: 'replyTo', select: 'text imageUrl videoUrl msgByUserId deleted' }
+
 const app = express()
 const server = http.createServer(app)
 
@@ -55,6 +58,30 @@ async function sendConversations(...userIds) {
     }
 }
 
+// Marks everything the partner sent to this user as delivered or seen, and tells the partner.
+async function markMessages(conversation, userId, partnerId, status) {
+    const pending = { _id: { $in: conversation.messages }, msgByUserId: partnerId, [status]: { $ne: true } }
+    const messageIds = await MessageModel.find(pending).distinct('_id')
+    if (!messageIds.length) return false
+
+    // A seen message has also been delivered.
+    await MessageModel.updateMany(
+        { _id: { $in: messageIds } },
+        { $set: { delivered: true, [status]: true } }
+    )
+    io.to(partnerId).emit('message status', { userId, messageIds, status })
+    return true
+}
+
+async function saveLastSeen(userId) {
+    const otherConnections = await io.in(userId).fetchSockets()
+    if (otherConnections.length) return
+
+    const lastSeen = new Date()
+    await UserModel.updateOne({ _id: userId }, { lastSeen })
+    io.emit('last seen', { userId, lastSeen })
+}
+
 // Reject the connection unless it carries a valid login token.
 io.use(async (socket, next) => {
     try {
@@ -75,8 +102,10 @@ io.on('connection', (socket) => {
 
     // One failing event must not take the server down.
     const on = (event, handler) => {
-        socket.on(event, async (payload, reply) => {
-            const respond = typeof reply === 'function' ? reply : () => {}
+        socket.on(event, async (...args) => {
+            // The reply callback comes last, and an event may carry no payload.
+            const respond = typeof args[args.length - 1] === 'function' ? args.pop() : () => {}
+            const [payload] = args
             try {
                 respond({ success: true, ...(await handler(payload)) })
             } catch (error) {
@@ -90,17 +119,18 @@ io.on('connection', (socket) => {
     on('message-page', async (partnerId) => {
         if (!mongoose.isValidObjectId(partnerId)) return
 
-        const partner = await UserModel.findById(partnerId).select('name email profile_pic')
+        const partner = await UserModel.findById(partnerId).select('name email profile_pic lastSeen')
         if (!partner) return
 
-        const conversation = await findConversation(userId, partnerId).populate('messages')
+        const conversation = await findConversation(userId, partnerId)
+            .populate({ path: 'messages', populate: QUOTE })
 
         socket.emit('message-user', partner)
         socket.emit('message', { userId: partnerId, messages: conversation?.messages || [] })
     })
 
     on('new message', async (data) => {
-        const { receiver, text = '', imageUrl = '', videoUrl = '' } = data || {}
+        const { receiver, text = '', imageUrl = '', videoUrl = '', replyTo } = data || {}
 
         const isValid = mongoose.isValidObjectId(receiver) &&
             typeof text === 'string' && text.length <= MAX_TEXT_LENGTH &&
@@ -111,15 +141,30 @@ io.on('connection', (socket) => {
             return { success: false, error: true, message: 'Message could not be sent' }
         }
 
-        const message = await MessageModel.create({ text, imageUrl, videoUrl, msgByUserId: userId })
-
         const conversation = await findConversation(userId, receiver) ||
             await ConversationModel.create({ sender: userId, receiver })
+
+        // Only a message from this same chat can be quoted.
+        if (replyTo && !conversation.messages.some((id) => id.toString() === replyTo)) {
+            return { success: false, error: true, message: 'The message you replied to was not found' }
+        }
+
+        const isNoteToSelf = receiver === userId
+        const message = await MessageModel.create({
+            text,
+            imageUrl,
+            videoUrl,
+            replyTo: replyTo || undefined,
+            delivered: isNoteToSelf,
+            seen: isNoteToSelf,
+            msgByUserId: userId
+        })
+        await message.populate(QUOTE)
         await ConversationModel.updateOne({ _id: conversation._id }, { $push: { messages: message._id } })
 
         // Each side is told which chat the message belongs to, so it can't show up in another one.
         io.to(userId).emit('new message', { userId: receiver, message })
-        if (receiver !== userId) {
+        if (!isNoteToSelf) {
             io.to(receiver).emit('new message', { userId, message })
         }
 
@@ -136,12 +181,57 @@ io.on('connection', (socket) => {
         const conversation = await findConversation(userId, partnerId)
         if (!conversation) return
 
-        const { modifiedCount } = await MessageModel.updateMany(
-            { _id: { $in: conversation.messages }, msgByUserId: partnerId, seen: false },
-            { $set: { seen: true } }
-        )
+        if (await markMessages(conversation, userId, partnerId, 'seen')) {
+            await sendConversations(userId, partnerId)
+        }
+    })
 
-        if (modifiedCount) await sendConversations(userId, partnerId)
+    // Sent by the browser when messages have reached it. Without a partner it covers every
+    // chat, for messages that arrived while this user was offline.
+    on('delivered', async (partnerId) => {
+        if (partnerId && !mongoose.isValidObjectId(partnerId)) return
+
+        const conversations = partnerId
+            ? [await findConversation(userId, partnerId)].filter(Boolean)
+            : await ConversationModel.find({ $or: [{ sender: userId }, { receiver: userId }] })
+
+        for (const conversation of conversations) {
+            const sender = conversation.sender.toString()
+            const partner = sender === userId ? conversation.receiver.toString() : sender
+
+            if (await markMessages(conversation, userId, partner, 'delivered')) {
+                await sendConversations(partner)
+            }
+        }
+    })
+
+    on('typing', (partnerId) => {
+        if (!mongoose.isValidObjectId(partnerId) || partnerId === userId) return
+        io.to(partnerId).emit('typing', { userId })
+    })
+
+    on('delete message', async (messageId) => {
+        const refused = { success: false, error: true, message: 'Message could not be deleted' }
+        if (!mongoose.isValidObjectId(messageId)) return refused
+
+        // Matching on the author means people can only delete their own messages.
+        const message = await MessageModel.findOneAndUpdate(
+            { _id: messageId, msgByUserId: userId },
+            { $set: { deleted: true, text: '', imageUrl: '', videoUrl: '' }, $unset: { replyTo: 1 } }
+        )
+        if (!message) return refused
+
+        const conversation = await ConversationModel.findOne({ messages: message._id })
+        if (!conversation) return
+
+        const sender = conversation.sender.toString()
+        const partnerId = sender === userId ? conversation.receiver.toString() : sender
+
+        io.to(userId).emit('message deleted', { userId: partnerId, messageId })
+        if (partnerId !== userId) {
+            io.to(partnerId).emit('message deleted', { userId, messageId })
+        }
+        await sendConversations(userId, partnerId)
     })
 
     const refreshOnlineUsers = () =>
@@ -149,7 +239,10 @@ io.on('connection', (socket) => {
 
     // Another tab or device of the same user may still be connected, so the list is
     // rebuilt from live connections instead of removing this user.
-    socket.on('disconnect', refreshOnlineUsers)
+    socket.on('disconnect', () => {
+        saveLastSeen(userId).catch((error) => console.error('Could not save last seen', error))
+        refreshOnlineUsers()
+    })
 
     socket.join(userId)
     refreshOnlineUsers()

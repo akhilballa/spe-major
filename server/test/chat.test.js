@@ -210,3 +210,114 @@ test('only WebSocket connections are accepted', async () => {
     const ws = await join(users.Asha)
     assert.equal(ws.io.engine.transport.name, 'websocket')
 })
+
+test('ticks go from sent to delivered to read', async () => {
+    const { Asha, Bala } = users
+    const asha = await join(Asha)
+
+    // Bala is offline, so the message is only sent.
+    const sent = next(asha, 'new message')
+    asha.emit('new message', { receiver: Bala._id, text: 'hi' })
+    const { message } = await sent
+    assert.deepEqual([message.delivered, message.seen], [false, false])
+
+    const bala = await join(Bala)
+    for (const [event, payload, status] of [['delivered', undefined, 'delivered'], ['seen', Asha._id, 'seen']]) {
+        const update = next(asha, 'message status')
+        bala.emit(event, payload)
+        assert.deepEqual(await update, { userId: Bala._id, messageIds: [message._id], status })
+    }
+
+    const history = next(asha, 'message')
+    asha.emit('message-page', Bala._id)
+    const [stored] = (await history).messages
+    assert.deepEqual([stored.delivered, stored.seen], [true, true])
+})
+
+test('nobody can mark messages in other people\'s chats, or their own, as read', async () => {
+    const { Asha, Bala, Chitra } = users
+    const [asha, chitra] = await Promise.all([join(Asha), join(Chitra)])
+    await asha.emitWithAck('new message', { receiver: Bala._id, text: 'hi' })
+
+    await chitra.emitWithAck('seen', Asha._id)
+    await chitra.emitWithAck('delivered')
+    await asha.emitWithAck('seen', Bala._id)
+    await asha.emitWithAck('delivered')
+
+    const history = next(asha, 'message')
+    asha.emit('message-page', Bala._id)
+    const [stored] = (await history).messages
+    assert.deepEqual([stored.delivered, stored.seen], [false, false])
+})
+
+test('typing reaches only the partner', async () => {
+    const { Asha, Bala, Chitra } = users
+    const [asha, bala, chitra] = await Promise.all([join(Asha), join(Bala), join(Chitra)])
+    let chitraGotIt = false
+    chitra.on('typing', () => { chitraGotIt = true })
+
+    const typing = next(bala, 'typing')
+    asha.emit('typing', Bala._id)
+    assert.deepEqual(await typing, { userId: Asha._id })
+    assert.equal(chitraGotIt, false)
+})
+
+test('last seen is saved when the last tab closes', async () => {
+    const { Asha, Bala } = users
+    const bala = await join(Bala)
+    const asha = await join(Asha)
+    const before = Date.now()
+
+    const update = next(bala, 'last seen', (data) => data.userId === Asha._id)
+    asha.disconnect()
+    const { lastSeen } = await update
+    assert.ok(new Date(lastSeen) >= before)
+
+    const partner = next(bala, 'message-user')
+    bala.emit('message-page', Asha._id)
+    assert.equal((await partner).lastSeen, lastSeen)
+})
+
+test('a reply carries the quoted message, only from the same chat', async () => {
+    const { Asha, Bala, Chitra } = users
+    const [asha, bala] = await Promise.all([join(Asha), join(Bala)])
+
+    const first = next(bala, 'new message')
+    asha.emit('new message', { receiver: Bala._id, text: 'lunch?' })
+    const { message } = await first
+
+    const reply = next(asha, 'new message', (data) => data.message.text === 'yes')
+    bala.emit('new message', { receiver: Asha._id, text: 'yes', replyTo: message._id })
+    assert.equal((await reply).message.replyTo.text, 'lunch?')
+
+    for (const replyTo of [message._id, 'not-an-id', { $ne: null }]) {
+        const response = await asha.emitWithAck('new message', { receiver: Chitra._id, text: 'leak', replyTo })
+        assert.equal(response.error, true)
+    }
+})
+
+test('delete for everyone wipes the message, and only its author can do it', async () => {
+    const { Asha, Bala } = users
+    const [asha, bala] = await Promise.all([join(Asha), join(Bala)])
+
+    const received = next(bala, 'new message')
+    asha.emit('new message', { receiver: Bala._id, text: 'oops', imageUrl: 'https://example.com/a.png' })
+    const messageId = (await received).message._id
+    await bala.emitWithAck('new message', { receiver: Asha._id, text: 'what?', replyTo: messageId })
+
+    assert.equal((await bala.emitWithAck('delete message', messageId)).error, true)
+    assert.equal((await asha.emitWithAck('delete message', 'not-an-id')).error, true)
+
+    const atBala = next(bala, 'message deleted')
+    const atAsha = next(asha, 'message deleted')
+    assert.equal((await asha.emitWithAck('delete message', messageId)).success, true)
+    assert.deepEqual(await atBala, { userId: Asha._id, messageId })
+    assert.deepEqual(await atAsha, { userId: Bala._id, messageId })
+
+    const history = next(bala, 'message')
+    bala.emit('message-page', Asha._id)
+    const { messages } = await history
+    assert.equal(messages[0].deleted, true)
+    assert.doesNotMatch(JSON.stringify(messages), /oops|a\.png/)
+    assert.equal(messages[1].replyTo.deleted, true)
+})
