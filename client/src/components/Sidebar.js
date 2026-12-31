@@ -8,6 +8,8 @@ import { useDispatch, useSelector } from 'react-redux';
 import EditUserDetails from './EditUserDetails';
 import { FiArrowUpLeft } from "react-icons/fi";
 import SearchUser from './SearchUser';
+import MessageStatus from './MessageStatus';
+import { DELETED_TEXT } from './MessageBubble';
 import { FaImage } from "react-icons/fa6";
 import { FaVideo } from "react-icons/fa6";
 import { logout } from '../redux/userSlice';
@@ -120,6 +122,7 @@ const Sidebar = () => {
                                     <div>
                                         <h3 className='text-ellipsis line-clamp-1 font-semibold text-base'>{conv?.userDetails?.name}</h3>
                                         <div className='text-slate-500 text-xs flex items-center gap-1'>
+                                            {conv?.lastMsg?.msgByUserId === userId && !conv.lastMsg.deleted && <MessageStatus message={conv.lastMsg}/>}
                                             <div className='flex items-center gap-1'>
                                                 {
                                                     conv?.lastMsg?.imageUrl && (
@@ -138,7 +141,7 @@ const Sidebar = () => {
                                                     )
                                                 }
                                             </div>
-                                            <p className='text-ellipsis line-clamp-1'>{conv?.lastMsg?.text}</p>
+                                            <p className='text-ellipsis line-clamp-1'>{conv?.lastMsg?.deleted ? DELETED_TEXT : conv?.lastMsg?.text}</p>
                                         </div>
                                     </div>
                                     {

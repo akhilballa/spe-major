@@ -13,9 +13,21 @@ const messageSchema = new mongoose.Schema({
         type : String,
         default : ""
     },
+    delivered : {
+        type : Boolean,
+        default : false
+    },
     seen : {
         type : Boolean,
         default : false
+    },
+    deleted : {
+        type : Boolean,
+        default : false
+    },
+    replyTo : {
+        type : mongoose.Schema.ObjectId,
+        ref : 'Message'
     },
     msgByUserId : {
         type : mongoose.Schema.ObjectId,

@@ -12,7 +12,9 @@ The application allows multiple users to communicate in **real time** using WebS
 
 - 🔐 User authentication and session management
 - 💬 Real‑time one‑to‑one chat over WebSockets, with image and video sharing
-- 🟢 Online status and unread counts
+- 🟢 Online status, last seen, "typing…" and unread counts
+- ✅ Sent, delivered and read ticks
+- ↩️ Reply to a message, and delete for everyone
 - 🔁 Several backend replicas, kept in sync through Redis
 - 🗂 Persistent message storage in MongoDB
 - ⚡ Fast and responsive frontend using React

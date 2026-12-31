@@ -18,12 +18,11 @@ const fakeSocket = () => {
   };
 };
 
-test('a message from another chat does not appear in the open one', () => {
+const openChat = () => {
   window.HTMLElement.prototype.scrollIntoView = jest.fn();
   const socket = fakeSocket();
   store.dispatch(setUser({ _id: 'me', name: 'Me' }));
   store.dispatch(setSocketConnection(socket));
-
   render(
     <Provider store={store}>
       <MemoryRouter initialEntries={['/B']}>
@@ -31,6 +30,11 @@ test('a message from another chat does not appear in the open one', () => {
       </MemoryRouter>
     </Provider>
   );
+  return socket;
+};
+
+test('a message from another chat does not appear in the open one', () => {
+  const socket = openChat();
 
   socket.receive('message', { userId: 'B', messages: [{ _id: '1', text: 'hello from B', msgByUserId: 'B' }] });
   socket.receive('new message', { userId: 'C', message: { _id: '2', text: 'hello from C', msgByUserId: 'C' } });
@@ -39,4 +43,25 @@ test('a message from another chat does not appear in the open one', () => {
   expect(screen.getByText('hello from B')).toBeInTheDocument();
   expect(screen.getByText('more from B')).toBeInTheDocument();
   expect(screen.queryByText('hello from C')).toBeNull();
+});
+
+test('ticks change and a deleted message disappears, in this chat only', () => {
+  const socket = openChat();
+  socket.receive('message', { userId: 'B', messages: [
+    { _id: '1', text: 'mine', msgByUserId: 'me' },
+    { _id: '2', text: 'answer', msgByUserId: 'B', replyTo: { _id: '1', text: 'mine', msgByUserId: 'me' } },
+  ] });
+  expect(screen.getByTitle('Sent')).toBeInTheDocument();
+
+  socket.receive('message status', { userId: 'C', messageIds: ['1'], status: 'seen' });
+  expect(screen.getByTitle('Sent')).toBeInTheDocument();
+  socket.receive('message status', { userId: 'B', messageIds: ['1'], status: 'delivered' });
+  expect(screen.getByTitle('Delivered')).toBeInTheDocument();
+  socket.receive('message status', { userId: 'B', messageIds: ['1'], status: 'seen' });
+  expect(screen.getByTitle('Read')).toBeInTheDocument();
+
+  socket.receive('message deleted', { userId: 'B', messageId: '1' });
+  expect(screen.queryByText('mine')).toBeNull();
+  expect(screen.getAllByText('This message was deleted')).toHaveLength(2);
+  expect(screen.getByText('answer')).toBeInTheDocument();
 });

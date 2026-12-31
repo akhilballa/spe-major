@@ -44,6 +44,11 @@ const Home = () => {
     })
 
     socketConnection.on('onlineUser', (data) => dispatch(setOnlineUser(data)))
+    // Tell senders their messages arrived: on connecting, and for each new one.
+    socketConnection.on('connect', () => socketConnection.emit('delivered'))
+    socketConnection.on('new message', ({ userId, message }) => {
+      if (message.msgByUserId === userId) socketConnection.emit('delivered', userId)
+    })
     socketConnection.on('connect_error', (error) => {
       if (error.message === 'unauthorized') endSession()
     })
