@@ -1,14 +1,25 @@
 pipeline {
   agent any
 
+  // Looks for new commits every two minutes. A webhook can't reach Jenkins on a laptop.
+  triggers {
+    pollSCM('H/2 * * * *')
+  }
+
+  // Two deployments at once could finish in the wrong order.
+  options {
+    disableConcurrentBuilds()
+  }
+
   environment {
+    // Jenkins often starts without the folders that ansible-playbook is installed in.
+    PATH = "/opt/homebrew/bin:/usr/local/bin:${env.HOME}/.local/bin:${env.PATH}"
     DOCKER_BIN = '/usr/local/bin/docker'
 
-    DOCKER_REPO = 'akhilballa112'
-    REPO_NAME   = 'chat-app'
+    IMAGE_REPO = 'akhilballa112/chat-app'
 
-    FRONTEND_TAG = 'frontend'
-    BACKEND_TAG  = 'backend'
+    // The cluster to deploy to. Never the "current" one, which could be any cluster.
+    KUBE_CONTEXT = 'minikube'
 
     CLOUDINARY_CLOUD_NAME = 'dc5tnb82m'
   }
@@ -18,7 +29,13 @@ pipeline {
     stage('Checkout') {
       steps {
         checkout scm
-        echo "Checked out commit: ${env.GIT_COMMIT ?: 'unknown'}"
+        script {
+          // Every commit gets its own tag, so Kubernetes can tell that the image changed.
+          env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+          env.FRONTEND_IMAGE = "${env.IMAGE_REPO}:frontend-${env.IMAGE_TAG}"
+          env.BACKEND_IMAGE = "${env.IMAGE_REPO}:backend-${env.IMAGE_TAG}"
+        }
+        echo "Building commit ${env.IMAGE_TAG}"
       }
     }
 
@@ -56,13 +73,9 @@ JSON
     stage('Build Frontend Image') {
       steps {
         dir('client') {
-          script {
-            env.FRONTEND_IMAGE = "${DOCKER_REPO}/${REPO_NAME}:${FRONTEND_TAG}"
-          }
-
           sh '''
             echo "Building frontend image: ${FRONTEND_IMAGE}"
-            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build --build-arg REACT_APP_CLOUDINARY_CLOUD_NAME="${CLOUDINARY_CLOUD_NAME}" -t "${FRONTEND_IMAGE}" .
+            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build --build-arg REACT_APP_CLOUDINARY_CLOUD_NAME="${CLOUDINARY_CLOUD_NAME}" -t "${FRONTEND_IMAGE}" -t "${IMAGE_REPO}:frontend" .
           '''
         }
       }
@@ -71,19 +84,16 @@ JSON
     stage('Build Backend Image') {
       steps {
         dir('server') {
-          script {
-            env.BACKEND_IMAGE = "${DOCKER_REPO}/${REPO_NAME}:${BACKEND_TAG}"
-          }
-
           sh '''
             echo "Building backend image: ${BACKEND_IMAGE}"
-            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build -t "${BACKEND_IMAGE}" .
+            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" build -t "${BACKEND_IMAGE}" -t "${IMAGE_REPO}:backend" .
           '''
         }
       }
     }
 
     stage('Push Images to Docker Hub') {
+      when { expression { env.GIT_BRANCH in ['main', 'origin/main'] } }
       steps {
         withCredentials([usernamePassword(credentialsId: 'docker-hub-creds',
                                           usernameVariable: 'DOCKER_USER',
@@ -93,11 +103,10 @@ JSON
             echo "Ensuring login before push..."
             printf "%s" "$DOCKER_PASS" | "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" login --username "$DOCKER_USER" --password-stdin
 
-            echo "Pushing frontend latest..."
-            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" push "${FRONTEND_IMAGE}"
-
-            echo "Pushing backend latest..."
-            "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" push "${BACKEND_IMAGE}"
+            for image in "${FRONTEND_IMAGE}" "${BACKEND_IMAGE}" "${IMAGE_REPO}:frontend" "${IMAGE_REPO}:backend"; do
+              echo "Pushing ${image}"
+              "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" push "${image}"
+            done
 
             "$DOCKER_BIN" --config "${DOCKER_BUILD_CONFIG}" logout || true
           '''
@@ -105,11 +114,13 @@ JSON
       }
     }
 
-    stage('Cleanup') {
+    stage('Deploy to Kubernetes') {
+      when { expression { env.GIT_BRANCH in ['main', 'origin/main'] } }
       steps {
+        // Waits until the new containers are ready. The old ones keep running until then.
         sh '''
-          rm -rf "${DOCKER_BUILD_CONFIG}" || true
-          echo "Cleaned Docker temp config."
+          ansible-playbook -i inventory-k8 playbook-k8.yml \
+            -e kube_context="${KUBE_CONTEXT}" -e image_repo="${IMAGE_REPO}" -e image_tag="${IMAGE_TAG}"
         '''
       }
     }
@@ -117,9 +128,11 @@ JSON
 
   post {
     always {
-      echo "Build finished."
-      echo "Frontend pushed as: ${env.FRONTEND_IMAGE}"
-      echo "Backend pushed as : ${env.BACKEND_IMAGE}"
+      // Holds the Docker Hub login, so it is removed even when a stage fails.
+      sh 'rm -rf "${WORKSPACE}/.docker-temp"'
+    }
+    success {
+      echo "Finished commit ${env.IMAGE_TAG}"
     }
   }
 }

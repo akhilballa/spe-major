@@ -1,18 +1,18 @@
 ---
-# Run with the login signing key in the environment:
-#   JWT_SECRET_KEY=... ansible-playbook -i inventory-k8 playbook-k8.yml
+# Deploys the chat app to Minikube, or to another cluster with -e kube_context=NAME.
+# Jenkins adds -e image_tag=COMMIT. Without it, the latest pushed images are used.
 - name: Deploy the chat app to Kubernetes
   hosts: all
   vars:
-    jwt_secret_key: "{{ lookup('env', 'JWT_SECRET_KEY') }}"
+    kube_context: minikube
+    image_repo: akhilballa112/chat-app
+    image_tag: ""
+    tag_suffix: "{{ '-' ~ image_tag if image_tag else '' }}"
   environment:
-    K8S_AUTH_KUBECONFIG: "{{ lookup('env', 'KUBECONFIG') | default('/var/lib/jenkins/.kube/config', true) }}"
+    K8S_AUTH_KUBECONFIG: "{{ lookup('env', 'KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/config', true) }}"
+    # Always named, so the app can't land in whichever cluster kubectl is currently using.
+    K8S_AUTH_CONTEXT: "{{ kube_context }}"
   tasks:
-    - name: Check that the login signing key was given
-      assert:
-        that: jwt_secret_key | length > 0
-        fail_msg: Set JWT_SECRET_KEY in the environment first
-
     - name: Install prerequisites
       pip:
         name:
@@ -28,8 +28,18 @@
           metadata:
             name: mern-app
 
-    - name: Create the backend secret
+    - name: Look for the login signing key
       no_log: true
+      kubernetes.core.k8s_info:
+        kind: Secret
+        name: mern-backend-secret
+        namespace: mern-app
+      register: backend_secret
+
+    # Only the first time: a new key would log everyone out.
+    - name: Create the login signing key
+      no_log: true
+      when: not backend_secret.resources
       kubernetes.core.k8s:
         state: present
         definition:
@@ -40,7 +50,7 @@
             namespace: mern-app
           type: Opaque
           stringData:
-            JWT_SECRET_KEY: "{{ jwt_secret_key }}"
+            JWT_SECRET_KEY: "{{ lookup('password', '/dev/null', length=64, chars=['ascii_letters', 'digits']) }}"
 
     - name: Apply the manifests
       kubernetes.core.k8s:
@@ -49,8 +59,18 @@
       loop:
         - mongo-deployment.yaml
         - redis.yaml
-        - backend-deployment.yaml
         - backend-service.yaml
-        - frontend-deployment.yaml
         - frontend-service.yaml
         - mern-ingress.yaml
+
+    - name: Deploy the images and wait until they are ready
+      kubernetes.core.k8s:
+        state: present
+        definition: >-
+          {{ lookup('file', playbook_dir ~ '/k8/' ~ item ~ '-deployment.yaml')
+             | replace('akhilballa112/chat-app:' ~ item, image_repo ~ ':' ~ item ~ tag_suffix) }}
+        wait: true
+        wait_timeout: 300
+      loop:
+        - backend
+        - frontend

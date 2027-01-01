@@ -217,8 +217,9 @@ kubectl -n mern-app create secret generic mern-backend-secret \
 kubectl apply -f k8/
 ```
 
-Or let Ansible do the same: `JWT_SECRET_KEY=... ansible-playbook -i inventory-k8 playbook-k8.yml`
-(needs `ansible-galaxy collection install kubernetes.core`).
+Or let Ansible do the same: `ansible-playbook -i inventory-k8 playbook-k8.yml`
+(needs `ansible-galaxy collection install kubernetes.core`). It creates the login key the first time
+and always deploys to the `minikube` context. For another cluster, add `-e kube_context=NAME`.
 
 ### 2️⃣ Check Pods & Services
 
@@ -231,12 +232,22 @@ kubectl -n mern-app get services
 
 ## 🤖 CI/CD Pipeline (Jenkins)
 
-- The `Jenkinsfile` defines:
-  - Code checkout
-  - Docker image builds for the frontend and backend
-  - Pushing both images to Docker Hub
+A push to `main` reaches the running app without any manual step:
 
-Trigger pipeline manually or via GitHub webhook.
+1. Jenkins checks GitHub for new commits every two minutes.
+2. It builds both images and tags them with the commit ID, for example `backend-3f2a91c04b7e`.
+3. It pushes them to Docker Hub.
+4. It runs `playbook-k8.yml`, which puts the new tags into the Kubernetes deployments.
+5. Kubernetes starts the new containers, waits until they are ready, and then stops the old ones.
+
+If the new containers don't become ready within five minutes, the build fails and the old ones keep running.
+
+**Jenkins needs:** the Git and Pipeline plugins, a `docker-hub-creds` credential, Docker, Ansible with the
+`kubernetes.core` collection, and a kubeconfig that has the `minikube` context. Run the job once by hand;
+after that it starts by itself.
+
+**Go back to an older version:** `ansible-playbook -i inventory-k8 playbook-k8.yml -e image_tag=OLD_COMMIT_ID`
+(the first 12 characters of the commit ID).
 
 ---
 
